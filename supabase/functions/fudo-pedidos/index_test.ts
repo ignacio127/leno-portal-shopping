@@ -8,6 +8,7 @@ import { assert, assertEquals } from "jsr:@std/assert@1";
 const API_KEY = "prueba-fudo-api-key";
 const API_SECRET = "prueba-fudo-api-secret";
 const TOKEN = "token-fudo-prueba";
+const SERVICE_KEY = "prueba-clave-servidor-supabase";
 
 const serveReal = Deno.serve;
 Deno.serve = ((_handler?: unknown) => undefined) as unknown as typeof Deno.serve;
@@ -18,6 +19,8 @@ const {
   tokenEnCache,
   expirarTokenParaPruebas,
   fijarRelojParaPruebas,
+  fijarCacheParaPruebas,
+  filasParaOrders,
   urlsFudo,
   VENTANA_LOG_MS,
 } = await import("./index.ts");
@@ -37,7 +40,8 @@ type Modo =
   | "login401"
   | "json"
   | "venta401unaVez"
-  | "parseo";
+  | "parseo"
+  | "guardado500";
 
 type Control = {
   modo: Modo;
@@ -46,6 +50,8 @@ type Control = {
   ventasQuery: string;
   loginConClave: boolean;
   ventasConBearer: number;
+  guardadoConClave: number;
+  enBase: Map<string, Record<string, unknown>>;
 };
 
 function queryV11(): string {
@@ -114,7 +120,7 @@ function esperar(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 function revisar(texto: string): void {
-  if (texto.includes(API_KEY) || texto.includes(API_SECRET)) {
+  if (texto.includes(API_KEY) || texto.includes(API_SECRET) || texto.includes(SERVICE_KEY)) {
     throw new Error("la salida contiene un secreto de prueba");
   }
 }
@@ -201,11 +207,34 @@ function fudoFalso(control: Control): { authUrl: string; baseUrl: string; cerrar
       }
       return Response.json(ventaOk());
     }
+    if (url.pathname === "/rest/v1/orders" && req.method === "POST") {
+      if (req.headers.get("authorization") === `Bearer ${SERVICE_KEY}` && req.headers.get("apikey") === SERVICE_KEY) {
+        control.guardadoConClave++;
+      } else {
+        return new Response("sin permiso", { status: 401 });
+      }
+      if (control.modo === "guardado500") {
+        return new Response(`error-crudo ${SERVICE_KEY}`, { status: 500 });
+      }
+      assertEquals(url.searchParams.get("on_conflict"), "fudo_sale_id");
+      assert((req.headers.get("prefer") ?? "").includes("resolution=ignore-duplicates"));
+      const filas = await req.json() as Array<Record<string, unknown>>;
+      const insertados = [];
+      for (const f of filas) {
+        const id = String(f.fudo_sale_id);
+        if (control.enBase.has(id)) continue;
+        control.enBase.set(id, f);
+        insertados.push({ fudo_sale_id: id });
+      }
+      return Response.json(insertados, { status: 201 });
+    }
     return new Response("ruta inesperada", { status: 500 });
   });
 
   const addr = server.addr as Deno.NetAddr;
   const base = `http://127.0.0.1:${addr.port}`;
+  Deno.env.set("SUPABASE_URL", base);
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", SERVICE_KEY);
   return {
     authUrl: `${base}/api`,
     baseUrl: `${base}/v1alpha1`,
@@ -221,6 +250,8 @@ function controlDe(modo: Modo): Control {
     ventasQuery: "",
     loginConClave: false,
     ventasConBearer: 0,
+    guardadoConClave: 0,
+    enBase: new Map(),
   };
 }
 
@@ -286,6 +317,8 @@ Deno.test("Fudo responde bien: 200 con pedidos y la query de v11", async () => {
           detalle: "Pedido de Mostrador",
         },
       ],
+      nuevos: 2,
+      guardado: true,
     });
     assertEquals(control.ventasQuery, queryV11());
     assertEquals(control.loginConClave, true);
@@ -535,4 +568,145 @@ Deno.test("una respuesta 200 corta la racha y el fallo siguiente tiene otro desd
     await fudo.cerrar();
     revisarLogs();
   }
+});
+
+// ---------- Etapa 2, paso 1: la función guarda los pedidos (09/12/2026) ----------
+
+Deno.test("guarda los pedidos con la clave de servidor y el mismo mapeo que la pantalla", async () => {
+  preparar();
+  const control = controlDe("ok");
+  const fudo = await fudoFalso(control);
+  Deno.env.set("FUDO_AUTH_URL", fudo.authUrl);
+  Deno.env.set("FUDO_BASE_URL", fudo.baseUrl);
+  try {
+    const res = await leer(await pedir());
+    assertEquals(res.status, 200);
+    assertEquals(res.json?.guardado, true);
+    assertEquals(res.json?.nuevos, 2);
+    assertEquals(control.guardadoConClave, 1);
+    assertEquals(control.enBase.get("57"), {
+      turno: "#57", nombre: "Ana", item: "2x LEN IT Burger", estado: "preparando", fudo_sale_id: "57",
+    });
+    assertEquals(control.enBase.get("58"), {
+      turno: "#58", nombre: "", item: "Pedido de Mostrador", estado: "preparando", fudo_sale_id: "58",
+    });
+    assertEquals(logs.length, 0);
+  } finally {
+    await fudo.cerrar();
+    revisarLogs();
+  }
+});
+
+Deno.test("los pedidos que ya están no cuentan como nuevos", async () => {
+  preparar();
+  const control = controlDe("ok");
+  const fudo = await fudoFalso(control);
+  Deno.env.set("FUDO_AUTH_URL", fudo.authUrl);
+  Deno.env.set("FUDO_BASE_URL", fudo.baseUrl);
+  try {
+    assertEquals((await leer(await pedir())).json?.nuevos, 2);
+    const segunda = await leer(await pedir());
+    assertEquals(segunda.json?.nuevos, 0);
+    assertEquals(segunda.json?.guardado, true);
+    assertEquals(control.enBase.size, 2);
+  } finally {
+    await fudo.cerrar();
+    revisarLogs();
+  }
+});
+
+Deno.test("si la base falla, la pantalla igual recibe 200 con los pedidos y guardado false", async () => {
+  preparar();
+  const control = controlDe("guardado500");
+  const fudo = await fudoFalso(control);
+  Deno.env.set("FUDO_AUTH_URL", fudo.authUrl);
+  Deno.env.set("FUDO_BASE_URL", fudo.baseUrl);
+  try {
+    const res = await leer(await pedir());
+    assertEquals(res.status, 200);
+    assertEquals(res.json?.guardado, false);
+    assertEquals(res.json?.nuevos, 0);
+    assertEquals((res.json?.pedidos as unknown[]).length, 2);
+    assertEquals(logs.length, 1);
+    const log = JSON.parse(logs[0]) as Record<string, unknown>;
+    assertEquals(log.paso, "guardado");
+    assertEquals(log.status, 500);
+    assert(!logs[0].includes("error-crudo"));
+  } finally {
+    await fudo.cerrar();
+    revisarLogs();
+  }
+});
+
+Deno.test("sin credenciales de servidor no guarda, avisa en el log y no rompe", async () => {
+  preparar();
+  const control = controlDe("ok");
+  const fudo = await fudoFalso(control);
+  Deno.env.set("FUDO_AUTH_URL", fudo.authUrl);
+  Deno.env.set("FUDO_BASE_URL", fudo.baseUrl);
+  Deno.env.delete("SUPABASE_SERVICE_ROLE_KEY");
+  try {
+    const res = await leer(await pedir());
+    assertEquals(res.status, 200);
+    assertEquals(res.json?.guardado, false);
+    assertEquals(control.guardadoConClave, 0);
+    assertEquals(logs.length, 1);
+    assertEquals((JSON.parse(logs[0]) as Record<string, unknown>).paso, "guardado");
+  } finally {
+    await fudo.cerrar();
+    revisarLogs();
+  }
+});
+
+Deno.test("reutiliza la respuesta durante CACHE_MS y después vuelve a consultar Fudo", async () => {
+  preparar();
+  let reloj = 1_000_000;
+  fijarRelojParaPruebas(() => reloj);
+  fijarCacheParaPruebas(10_000);
+  const control = controlDe("ok");
+  const fudo = await fudoFalso(control);
+  Deno.env.set("FUDO_AUTH_URL", fudo.authUrl);
+  Deno.env.set("FUDO_BASE_URL", fudo.baseUrl);
+  try {
+    await leer(await pedir());
+    reloj += 5_000;
+    const cacheada = await leer(await pedir());
+    assertEquals(control.ventas, 1);
+    assertEquals(control.guardadoConClave, 1);
+    assertEquals(cacheada.json?.nuevos, 0);
+    assertEquals(cacheada.json?.guardado, true);
+    reloj += 6_000;
+    await leer(await pedir());
+    assertEquals(control.ventas, 2);
+  } finally {
+    await fudo.cerrar();
+    revisarLogs();
+  }
+});
+
+Deno.test("una respuesta con guardado fallido no queda en cache", async () => {
+  preparar();
+  fijarCacheParaPruebas(10_000);
+  const control = controlDe("guardado500");
+  const fudo = await fudoFalso(control);
+  Deno.env.set("FUDO_AUTH_URL", fudo.authUrl);
+  Deno.env.set("FUDO_BASE_URL", fudo.baseUrl);
+  try {
+    await leer(await pedir());
+    await leer(await pedir());
+    assertEquals(control.ventas, 2);
+  } finally {
+    await fudo.cerrar();
+  }
+});
+
+Deno.test("filasParaOrders descarta ventas sin id y normaliza el nombre", () => {
+  const filas = filasParaOrders([
+    { fudo_sale_id: undefined, estado_fudo: "PENDING", cliente: "X", total: 0, creado: "", detalle: "1x A" },
+    { fudo_sale_id: "", estado_fudo: "PENDING", cliente: "X", total: 0, creado: "", detalle: "1x A" },
+    { fudo_sale_id: "70", estado_fudo: "PENDING", cliente: 123, total: 0, creado: "", detalle: "" },
+  ]);
+  assertEquals(filas, [
+    { turno: "#70", nombre: "", item: "Pedido de Mostrador", estado: "preparando", fudo_sale_id: "70" },
+  ]);
 });

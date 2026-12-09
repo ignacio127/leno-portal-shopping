@@ -10,11 +10,23 @@
 //
 // FUDO_AUTH_URL y FUDO_BASE_URL solo existen para los tests locales. En
 // producción no se setean: se usan los hosts reales de Fudo.
+//
+// Desde el 09/12/2026 (seguridad, etapa 2, paso 1) la función además GUARDA
+// los pedidos en la tabla orders con la clave de servidor (SUPABASE_URL y
+// SUPABASE_SERVICE_ROLE_KEY, que Supabase inyecta sola en cada Edge Function).
+// La respuesta suma { nuevos, guardado }. Por compatibilidad con la pantalla
+// actual, en este paso se sigue devolviendo `pedidos`; se quita en el paso 3.
+// Si el guardado falla, la respuesta sigue siendo 200 con guardado:false.
+//
+// Una respuesta buena de Fudo se reutiliza durante CACHE_MS para que llamar
+// a la función en loop no multiplique las consultas a Fudo ni a la base.
 
 const FUDO_AUTH_URL_DEFAULT = "https://auth.fu.do/api";
 const FUDO_BASE_URL_DEFAULT = "https://api.fu.do/v1alpha1";
 const TIMEOUT_LOGIN_MS = 8_000;
 const TIMEOUT_VENTAS_MS = 10_000;
+const TIMEOUT_GUARDADO_MS = 5_000;
+export const CACHE_MS = 10_000;
 export const VENTANA_LOG_MS = 60_000;
 
 const CORS = {
@@ -22,7 +34,7 @@ const CORS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-type Paso = "login" | "ventas" | "parseo";
+type Paso = "login" | "ventas" | "parseo" | "guardado";
 type Tipo = "timeout" | "red" | "http" | "json";
 
 class FudoFallo extends Error {
@@ -52,6 +64,8 @@ let rachaDesde: string | null = null;
 let ultimoLogMs = 0;
 let suprimidos = 0;
 let ahora = (): number => Date.now();
+let cacheMs = CACHE_MS;
+let ultimaRespuesta: { t: number; pedidos: Pedido[] } | null = null;
 
 export function urlsFudo(): { auth: string; base: string } {
   return {
@@ -71,6 +85,14 @@ export function resetEstadoParaPruebas(): void {
   ultimoLogMs = 0;
   suprimidos = 0;
   ahora = () => Date.now();
+  // Las pruebas viejas llaman varias veces seguidas y esperan ir a Fudo cada vez.
+  cacheMs = 0;
+  ultimaRespuesta = null;
+}
+
+/** Activa la reutilización de respuestas en las pruebas que la verifican. */
+export function fijarCacheParaPruebas(ms: number): void {
+  cacheMs = ms;
 }
 
 /** Deja el token vencido para forzar un login en el próximo pedido. */
@@ -89,6 +111,7 @@ function sanitizar(mensaje: string): string {
     Deno.env.get("FUDO_API_KEY") ?? "",
     Deno.env.get("FUDO_API_SECRET") ?? "",
     cachedToken?.token ?? "",
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
   ];
   for (const secreto of secretos) {
     if (secreto.length < 4) continue;
@@ -301,14 +324,16 @@ type FudoNodo = {
   };
 };
 
-function armarPedidos(data: unknown): Array<{
+type Pedido = {
   fudo_sale_id: string | undefined;
   estado_fudo: unknown;
   cliente: unknown;
   total: unknown;
   creado: unknown;
   detalle: string;
-}> {
+};
+
+function armarPedidos(data: unknown): Pedido[] {
   const body = data as { included?: FudoNodo[]; data?: FudoNodo[] };
   const included = body.included || [];
   const productsById: Record<string, FudoNodo> = {};
@@ -356,6 +381,79 @@ function armarPedidos(data: unknown): Array<{
   });
 }
 
+// Mismo mapeo que hacía la pantalla en pollFudoOrders() hasta el 09/12/2026.
+export function filasParaOrders(pedidos: Pedido[]): Array<{
+  turno: string;
+  nombre: string;
+  item: string;
+  estado: "preparando";
+  fudo_sale_id: string;
+}> {
+  return pedidos
+    .filter((p) => typeof p.fudo_sale_id === "string" && p.fudo_sale_id !== "")
+    .map((p) => ({
+      turno: "#" + p.fudo_sale_id,
+      nombre: typeof p.cliente === "string" ? p.cliente : "",
+      item: p.detalle || "Pedido de Mostrador",
+      estado: "preparando" as const,
+      fudo_sale_id: p.fudo_sale_id as string,
+    }));
+}
+
+// Inserta solo los pedidos que no existen (ON CONFLICT DO NOTHING). Los que ya
+// están no se tocan: su estado lo maneja el panel. Nunca tira error hacia
+// afuera: si falla, se loguea y la pantalla sigue andando.
+async function guardarPedidos(pedidos: Pedido[]): Promise<{ guardado: boolean; nuevos: number }> {
+  const url = Deno.env.get("SUPABASE_URL");
+  const clave = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const inicio = Date.now();
+  if (!url || !clave) {
+    logError({ paso: "guardado", ms: 0, mensaje: "faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY" });
+    return { guardado: false, nuevos: 0 };
+  }
+  const filas = filasParaOrders(pedidos);
+  if (!filas.length) return { guardado: true, nuevos: 0 };
+  try {
+    const res = await fetchConPlazo(
+      `${url}/rest/v1/orders?on_conflict=fudo_sale_id&select=fudo_sale_id`,
+      {
+        method: "POST",
+        headers: {
+          apikey: clave,
+          Authorization: `Bearer ${clave}`,
+          "Content-Type": "application/json",
+          Prefer: "resolution=ignore-duplicates,return=representation",
+        },
+        body: JSON.stringify(filas),
+      },
+      TIMEOUT_GUARDADO_MS,
+      "guardado",
+    );
+    if (!res.ok) {
+      await descartarCuerpo(res);
+      logError({
+        paso: "guardado",
+        tipo: "http",
+        status: res.status,
+        ms: Date.now() - inicio,
+        mensaje: `la base respondió ${res.status}`,
+      });
+      return { guardado: false, nuevos: 0 };
+    }
+    const insertados = await res.json().catch(() => []);
+    return { guardado: true, nuevos: Array.isArray(insertados) ? insertados.length : 0 };
+  } catch (err) {
+    const f = err instanceof FudoFallo ? err : null;
+    logError({
+      paso: "guardado",
+      tipo: f?.tipo,
+      ms: f?.ms ?? Date.now() - inicio,
+      mensaje: f ? f.message : "error inesperado guardando pedidos",
+    });
+    return { guardado: false, nuevos: 0 };
+  }
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -368,6 +466,11 @@ export async function handleRequest(req: Request): Promise<Response> {
     return new Response("ok", { headers: CORS });
   }
 
+  if (cacheMs > 0 && ultimaRespuesta && ahora() - ultimaRespuesta.t < cacheMs) {
+    // Ya se guardó en la llamada original: acá no hay pedidos nuevos.
+    return json({ pedidos: ultimaRespuesta.pedidos, nuevos: 0, guardado: true });
+  }
+
   let etapa: Paso = "login";
   const inicio = Date.now();
   try {
@@ -377,7 +480,9 @@ export async function handleRequest(req: Request): Promise<Response> {
     etapa = "parseo";
     const pedidos = armarPedidos(data);
     rachaDesde = null;
-    return json({ pedidos });
+    const { guardado, nuevos } = await guardarPedidos(pedidos);
+    if (guardado) ultimaRespuesta = { t: ahora(), pedidos };
+    return json({ pedidos, nuevos, guardado });
   } catch (err) {
     if (err instanceof FudoFallo) {
       logError({
