@@ -915,6 +915,12 @@ function showTab(t){
   document.getElementById('tab-btn-publicidad').classList.toggle('active', t==='publicidad');
 }
 
+// Respuesta de fudo-pedidos: { nuevos, guardado }. Solo se recarga si nuevos > 0.
+function hayPedidosNuevos(data){
+  const n = Number(data && data.nuevos);
+  return Number.isFinite(n) && n > 0;
+}
+
 const FUDO_FUNCTION_URL = 'https://cvuzxwuwhinfcpltelmi.supabase.co/functions/v1/fudo-pedidos';
 
 async function pollFudoOrders(){
@@ -928,32 +934,18 @@ async function pollFudoOrders(){
     const res = await fetch(FUDO_FUNCTION_URL);
     if(!res.ok){ console.error('Error consultando la funcion de Fudo', res.status); return; }
     const data = await res.json();
-    const pedidos = data.pedidos || [];
 
-    if(pedidos.length){
-      const nuevos = pedidos.map(p => ({
-        turno: '#' + p.fudo_sale_id,
-        nombre: p.cliente || '',
-        item: p.detalle || 'Pedido de Mostrador',
-        estado: 'preparando',
-        fudo_sale_id: p.fudo_sale_id
-      }));
-
-      // upsert con ignoreDuplicates: si ya existe un pedido con ese fudo_sale_id
-      // (por ejemplo, otro dispositivo lo agrego un instante antes), no hace nada.
-      const { error } = await sb.from('orders').upsert(nuevos, { onConflict: 'fudo_sale_id', ignoreDuplicates: true });
-      if(error) console.error('Error importando pedidos de Fudo', error);
-
-      // Solo refrescamos la pantalla completa cuando efectivamente entraron
-      // pedidos nuevos de Fudo. Antes esto se hacia SIEMPRE, cada 8s, haya o
-      // no cambios -- era la causa confirmada del exceso de Egress en Supabase
-      // (2 lecturas completas de tabla por cada dispositivo conectado, cada 8
-      // segundos, sin condicion). El resguardo para cambios hechos desde otros
-      // dispositivos (ej. marcar listo desde el celular) ahora corre en un
-      // intervalo propio, mucho mas espaciado -- ver setInterval de 60s en
-      // init(). Ver auditoria de Egress, 17/08/2026.
-      // 03/09/2026: pasa a loadOrders() -- aca solo entraron pedidos, las
-      // promos no cambiaron.
+    // 09/12/2026 (seguridad, etapa 2): la funcion fudo-pedidos ya guarda los
+    // pedidos en la base con su clave de servidor. La pantalla no escribe mas:
+    // solo recarga cuando la funcion avisa que entraron pedidos nuevos.
+    if(data.guardado === false){
+      showOnScreenError('Pedidos de Fudo', 'La funcion no pudo guardar los pedidos. Revisar los logs de fudo-pedidos.');
+      return;
+    }
+    if(hayPedidosNuevos(data)){
+      // Solo refrescamos cuando entraron pedidos nuevos: refrescar siempre fue
+      // la causa del exceso de Egress (auditoria del 17/08/2026). Los cambios
+      // hechos desde otros dispositivos los toma el intervalo de 60 s de init().
       await loadOrders(); renderCurrent();
     }
   }catch(e){
