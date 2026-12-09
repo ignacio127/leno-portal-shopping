@@ -1,0 +1,9 @@
+{
+  "name": "Pantalla de Retiro",
+  "short_name": "Retiro",
+  "start_url": "./",
+  "display": "fullscreen",
+  "background_color": "#ffffff",
+  "theme_color": "#B02C24",
+  "icons": [{ "src": "images/icon-512.png", "sizes": "512x512", "type": "image/png" }]
+}

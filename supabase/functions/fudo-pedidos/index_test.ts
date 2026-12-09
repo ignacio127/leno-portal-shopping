@@ -552,7 +552,7 @@ Deno.test("una respuesta 200 corta la racha y el fallo siguiente tiene otro desd
   }
 });
 
-// ---------- Etapa 2, paso 1: la función guarda los pedidos (09/12/2026) ----------
+// ---------- La función guarda los pedidos ----------
 
 Deno.test("guarda los pedidos con la clave de servidor y el mismo mapeo que la pantalla", async () => {
   preparar();
@@ -693,7 +693,7 @@ Deno.test("filasParaOrders descarta ventas sin id y normaliza el nombre", () => 
   ]);
 });
 
-// ---------- Etapa 2, paso 3: sin datos en la respuesta y CORS acotado ----------
+// ---------- Sin datos en la respuesta y CORS acotado ----------
 
 Deno.test("la respuesta no trae nombres, detalle ni montos", async () => {
   preparar();

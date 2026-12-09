@@ -11,15 +11,15 @@
 // FUDO_AUTH_URL y FUDO_BASE_URL solo existen para los tests locales. En
 // producción no se setean: se usan los hosts reales de Fudo.
 //
-// Desde el 09/12/2026 (seguridad, etapa 2, paso 1) la función además GUARDA
-// los pedidos en la tabla orders con la clave de servidor (SUPABASE_URL y
-// SUPABASE_SERVICE_ROLE_KEY, que Supabase inyecta sola en cada Edge Function).
-// Desde el paso 3 la respuesta es solo { nuevos, guardado }: ni nombres, ni
-// detalle, ni montos. Si el guardado falla, la respuesta es 200 con
+// La función además GUARDA los pedidos en la tabla orders con la clave de
+// servidor (SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY, que Supabase inyecta
+// sola en cada Edge Function). La respuesta es solo { nuevos, guardado }:
+// ni nombres, ni detalle, ni montos. Si el guardado falla, la respuesta es 200 con
 // guardado:false (la pantalla lo muestra como error).
 //
 // CORS: solo la página de la pantalla (CORS_ORIGINS_DEFAULT, o la variable
-// CORS_ORIGINS separada por comas). Ojo: CORS lo respeta el navegador, no
+// CORS_ORIGINS separada por comas). Si hacés un fork, configurá CORS_ORIGINS
+// con el dominio de tu pantalla (ver README). Ojo: CORS lo respeta el navegador, no
 // frena a un script. La protección real es que la respuesta no trae datos y
 // que se reutiliza durante CACHE_MS.
 //
@@ -264,7 +264,7 @@ async function getFudoToken(): Promise<string> {
 }
 
 function queryVentas(): URLSearchParams {
-  // Mismo patrón que v11, el que ya coincidía con requests de Python.
+  // Mismo filtro que la versión anterior de la función (probado contra la API real).
   const params = new URLSearchParams();
   params.set("filter[saleType]", "eq.TAKEAWAY");
   params.set("filter[saleState]", "in.(PENDING,IN-COURSE,READY-TO-DELIVER,CLOSED)");
@@ -401,7 +401,7 @@ function armarPedidos(data: unknown): Pedido[] {
   });
 }
 
-// Mismo mapeo que hacía la pantalla en pollFudoOrders() hasta el 09/12/2026.
+// Mismo mapeo que usaba la pantalla antes de que la función guardara los pedidos.
 export function filasParaOrders(pedidos: Pedido[]): Array<{
   turno: string;
   nombre: string;
