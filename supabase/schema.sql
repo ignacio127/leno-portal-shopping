@@ -96,8 +96,13 @@ select id from auth.users where email = 'USUARIO_DEL_LOCAL@ejemplo.com'
 on conflict do nothing;
 
 -- Las políticas consultan staff a través de esta función (staff está cerrada
--- a todos). Responde solo sí/no para el usuario actual.
-create or replace function public.es_staff()
+-- a todos). Responde solo sí/no para el usuario actual. Vive en el esquema
+-- "private", que Supabase no publica por la API.
+create schema if not exists private;
+revoke all on schema private from public, anon;
+grant usage on schema private to authenticated;
+
+create or replace function private.es_staff()
 returns boolean
 language sql
 stable
@@ -106,8 +111,8 @@ set search_path = ''
 as $$
   select exists (select 1 from public.staff s where s.user_id = (select auth.uid()));
 $$;
-revoke all on function public.es_staff() from public, anon;
-grant execute on function public.es_staff() to authenticated;
+revoke all on function private.es_staff() from public, anon;
+grant execute on function private.es_staff() to authenticated;
 
 -- ------------------------------------------------------ Permisos y RLS ---
 alter table public.orders enable row level security;
@@ -128,7 +133,7 @@ create policy orders_anon_lee_dia on public.orders
 drop policy if exists orders_staff on public.orders;
 create policy orders_staff on public.orders
   for all to authenticated
-  using ((select public.es_staff())) with check ((select public.es_staff()));
+  using ((select private.es_staff())) with check ((select private.es_staff()));
 
 drop policy if exists promos_anon_lee_activas on public.promos;
 create policy promos_anon_lee_activas on public.promos
@@ -138,7 +143,7 @@ create policy promos_anon_lee_activas on public.promos
 drop policy if exists promos_staff on public.promos;
 create policy promos_staff on public.promos
   for all to authenticated
-  using ((select public.es_staff())) with check ((select public.es_staff()));
+  using ((select private.es_staff())) with check ((select private.es_staff()));
 
 -- -------------------------------------------------------------- Realtime ---
 -- La TV se entera al instante de los cambios de pedidos.
