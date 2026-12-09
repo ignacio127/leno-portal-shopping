@@ -14,9 +14,14 @@
 // Desde el 09/12/2026 (seguridad, etapa 2, paso 1) la función además GUARDA
 // los pedidos en la tabla orders con la clave de servidor (SUPABASE_URL y
 // SUPABASE_SERVICE_ROLE_KEY, que Supabase inyecta sola en cada Edge Function).
-// La respuesta suma { nuevos, guardado }. Por compatibilidad con la pantalla
-// actual, en este paso se sigue devolviendo `pedidos`; se quita en el paso 3.
-// Si el guardado falla, la respuesta sigue siendo 200 con guardado:false.
+// Desde el paso 3 la respuesta es solo { nuevos, guardado }: ni nombres, ni
+// detalle, ni montos. Si el guardado falla, la respuesta es 200 con
+// guardado:false (la pantalla lo muestra como error).
+//
+// CORS: solo la página de la pantalla (CORS_ORIGINS_DEFAULT, o la variable
+// CORS_ORIGINS separada por comas). Ojo: CORS lo respeta el navegador, no
+// frena a un script. La protección real es que la respuesta no trae datos y
+// que se reutiliza durante CACHE_MS.
 //
 // Una respuesta buena de Fudo se reutiliza durante CACHE_MS para que llamar
 // a la función en loop no multiplique las consultas a Fudo ni a la base.
@@ -29,10 +34,25 @@ const TIMEOUT_GUARDADO_MS = 5_000;
 export const CACHE_MS = 10_000;
 export const VENTANA_LOG_MS = 60_000;
 
-const CORS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+const CORS_ORIGINS_DEFAULT = ["https://ignacio127.github.io"];
+
+export function origenesPermitidos(): string[] {
+  const env = Deno.env.get("CORS_ORIGINS");
+  if (!env) return CORS_ORIGINS_DEFAULT;
+  return env.split(",").map((o) => o.trim()).filter(Boolean);
+}
+
+function corsPara(req: Request): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Vary": "Origin",
+  };
+  const origen = req.headers.get("origin");
+  if (origen && origenesPermitidos().includes(origen)) {
+    headers["Access-Control-Allow-Origin"] = origen;
+  }
+  return headers;
+}
 
 type Paso = "login" | "ventas" | "parseo" | "guardado";
 type Tipo = "timeout" | "red" | "http" | "json";
@@ -65,7 +85,7 @@ let ultimoLogMs = 0;
 let suprimidos = 0;
 let ahora = (): number => Date.now();
 let cacheMs = CACHE_MS;
-let ultimaRespuesta: { t: number; pedidos: Pedido[] } | null = null;
+let ultimaRespuesta: { t: number } | null = null;
 
 export function urlsFudo(): { auth: string; base: string } {
   return {
@@ -454,21 +474,21 @@ async function guardarPedidos(pedidos: Pedido[]): Promise<{ guardado: boolean; n
   }
 }
 
-function json(body: unknown, status = 200): Response {
+function json(req: Request, body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...CORS, "Content-Type": "application/json" },
+    headers: { ...corsPara(req), "Content-Type": "application/json" },
   });
 }
 
 export async function handleRequest(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: CORS });
+    return new Response("ok", { headers: corsPara(req) });
   }
 
   if (cacheMs > 0 && ultimaRespuesta && ahora() - ultimaRespuesta.t < cacheMs) {
     // Ya se guardó en la llamada original: acá no hay pedidos nuevos.
-    return json({ pedidos: ultimaRespuesta.pedidos, nuevos: 0, guardado: true });
+    return json(req, { nuevos: 0, guardado: true });
   }
 
   let etapa: Paso = "login";
@@ -481,8 +501,8 @@ export async function handleRequest(req: Request): Promise<Response> {
     const pedidos = armarPedidos(data);
     rachaDesde = null;
     const { guardado, nuevos } = await guardarPedidos(pedidos);
-    if (guardado) ultimaRespuesta = { t: ahora(), pedidos };
-    return json({ pedidos, nuevos, guardado });
+    if (guardado) ultimaRespuesta = { t: ahora() };
+    return json(req, { nuevos, guardado });
   } catch (err) {
     if (err instanceof FudoFallo) {
       logError({
@@ -493,7 +513,7 @@ export async function handleRequest(req: Request): Promise<Response> {
         mensaje: err.message,
       });
       if (!rachaDesde) rachaDesde = new Date().toISOString();
-      return json({
+      return json(req, {
         error: "fudo_no_disponible",
         paso: err.paso,
         tipo: err.tipo,
@@ -502,7 +522,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     }
     const mensaje = err instanceof Error ? err.message : "error inesperado";
     logError({ paso: etapa, ms: Date.now() - inicio, mensaje });
-    return json({ error: "error_interno" }, 500);
+    return json(req, { error: "error_interno" }, 500);
   }
 }
 
