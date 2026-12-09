@@ -20,3 +20,10 @@ Este archivo es solo para agregar: no se edita ni se borra lo anterior. Cada ent
 
 ## 22/11/2026 — fudo-pedidos en el repo, con timeout y 503 (sin deploy)
 El código v11 quedó versionado y se propuso, sin desplegar, timeout de login 8 s y ventas 10 s, un log JSON de error como máximo una vez por minuto, y respuesta 503 `fudo_no_disponible` en lugar del texto crudo de Fudo. La pantalla ya ignora cualquier status que no sea 200 (`pollFudoOrders`). Vuelta atrás: redeploy del código v11.
+
+## 09/12/2026 — Claude (seguridad, etapa 1 de 5)
+1. Se recibió un aviso externo de fallas de seguridad en la pantalla. Se verificó contra el código y la base: son reales.
+2. Etapa 1 (este PR): esc() escapa comillas, las imágenes solo aceptan https o images/, y los ids de los botones del panel se limpian. Pruebas en tests/xss.test.mjs.
+3. No se tocó la base, la función ni producción.
+**Pendiente:** etapa 2 (la función guarda los pedidos y la TV solo lee), etapa 3 (login en el panel para la PC de cocina; la TV sigue sin login), etapa 4 (políticas RLS nuevas, fuera de horario), etapa 5 (repo, 2FA y accesos de bots).
+**Sigue:** Claude, con OK de Ramiro en cada etapa.

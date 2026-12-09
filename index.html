@@ -480,7 +480,29 @@ let promoIndex = 0;
 let lastSyncTs = Date.now();
 let pendingImageDataUrl = null;
 
-function esc(s){ return (s||'').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+// Seguridad (09/12/2026): escapa los 5 caracteres especiales de HTML. Antes no
+// escapaba comillas, y un texto o URL de promo con " podia inyectar codigo
+// dentro de un atributo (src, alt). Ver PR fix/xss-promos.
+function esc(s){
+  return String(s ?? '')
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;')
+    .replace(/'/g,'&#39;');
+}
+// Solo se aceptan imagenes propias del repo (images/ o ./images/) o links https
+// sin comillas, espacios ni < >. Cualquier otra cosa (javascript:, data:, http:)
+// devuelve '' y la promo se muestra sin imagen.
+const IMG_URL_OK = /^(https:\/\/|\.\/images\/|images\/)[^"'<>\s\\`]*$/;
+function safeImageUrl(u){
+  const s = String(u ?? '').trim();
+  return (s.length <= 500 && IMG_URL_OK.test(s)) ? s : '';
+}
+// Ids que van dentro de onclick="fn('...')". El escape HTML no alcanza ahi
+// (el navegador decodifica &#39; antes de ejecutar), asi que solo se dejan
+// letras, numeros, guion y guion bajo.
+function safeId(id){ return String(id ?? '').replace(/[^A-Za-z0-9_-]/g,''); }
 
 function defaultPromosSeed(){
   // Actualizado 20/08/2026: Dos Treinta y Classic vencieron el 16/08 y se sacaron.
@@ -688,6 +710,11 @@ async function submitPromo(){
   if(!nombre){ document.getElementById('in-pnombre').focus(); return; }
   const urlInput = document.getElementById('in-imgurl').value.trim();
   const imageUrl = urlInput ? normalizeImageUrl(urlInput) : (pendingImageDataUrl || '');
+  if(urlInput && !safeImageUrl(imageUrl)){
+    alert('El link de la imagen no es válido. Usá un link https:// o una imagen de la carpeta images/.');
+    document.getElementById('in-imgurl').focus();
+    return;
+  }
   const id = 'p' + Date.now();
   const { error } = await sb.from('promos').insert({
     id, precio, nombre, tag, descripcion: desc, icon: 'burger',
@@ -785,8 +812,8 @@ function renderPromoPanel(){
   if(promoIndex >= active.length) promoIndex = 0;
   const p = active[promoIndex];
   let visual = icon(p.icon);
-  if(p.imageUrl){
-    visual = `<img class="promo-img${p.fullImage?' contain':''}" src="${esc(p.imageUrl)}" alt="${esc(p.nombre)}" onerror="this.style.display='none'">`;
+  if(safeImageUrl(p.imageUrl)){
+    visual = `<img class="promo-img${p.fullImage?' contain':''}" src="${esc(safeImageUrl(p.imageUrl))}" alt="${esc(p.nombre)}" onerror="this.style.display='none'">`;
   }
   const visualClass = 'promo-visual' + (p.fullImage ? ' full' : '');
   panel.innerHTML = p.fullImage ? `
@@ -816,7 +843,7 @@ function renderControl(){
           <div class="row-turno">${esc(o.turno)}</div>
           ${o.nombre ? `<div class="row-nombre">${esc(o.nombre)}</div>` : ''}
         </div>
-        <button class="btn small" onclick="markListo('${o.id}')">Marcar listo</button>
+        <button class="btn small" onclick="markListo('${safeId(o.id)}')">Marcar listo</button>
       </div>
       <div class="detalle">
         <div class="detalle-lbl">Detalle del pedido</div>
@@ -832,7 +859,7 @@ function renderControl(){
           <div class="row-turno">${esc(o.turno)}</div>
           ${o.nombre ? `<div class="row-nombre">${esc(o.nombre)}</div>` : ''}
         </div>
-        <button class="btn small" onclick="markRetirado('${o.id}')">Marcar retirado</button>
+        <button class="btn small" onclick="markRetirado('${safeId(o.id)}')">Marcar retirado</button>
       </div>
       <div class="detalle">
         <div class="detalle-lbl">Detalle del pedido</div>
@@ -850,21 +877,21 @@ function renderControl(){
             <div class="row-turno">${esc(o.turno)}</div>
             ${o.nombre ? `<div class="row-nombre">${esc(o.nombre)}</div>` : ''}
           </div>
-          <button class="btn small deshacer" onclick="deshacerRetiro('${o.id}')">↺ Deshacer</button>
+          <button class="btn small deshacer" onclick="deshacerRetiro('${safeId(o.id)}')">↺ Deshacer</button>
         </div>
         <div class="row-foot">${esc(o.item)} · retirado hace ${timeAgo(o.ts_retirado)}</div>
       </div>`).join('') : '<div class="empty">No hay retirados recientes.</div>';
   }
 
   document.getElementById('list-promos').innerHTML = promos.length ? promos.map(p=>{
-    const thumb = p.imageUrl ? `<img class="promo-thumb" src="${esc(p.imageUrl)}" alt="" onerror="this.style.display='none'">` : '<div style="width:40px;height:40px;flex:0 0 auto;"></div>';
+    const thumb = safeImageUrl(p.imageUrl) ? `<img class="promo-thumb" src="${esc(safeImageUrl(p.imageUrl))}" alt="" onerror="this.style.display='none'">` : '<div style="width:40px;height:40px;flex:0 0 auto;"></div>';
     return `
     <div class="promo-row">
       ${thumb}
       <div class="info" style="flex:1;"><b>${esc(p.nombre)} ${p.precio? '· '+esc(p.precio):''}</b><span>${esc(p.tag)}</span></div>
       <div style="display:flex; align-items:center; gap:10px;">
-        <div class="switch ${p.activo?'on':''}" onclick="togglePromo('${p.id}')" title="Activo/Inactivo"></div>
-        <button class="btn small ghost" onclick="deletePromo('${p.id}')">Eliminar</button>
+        <div class="switch ${p.activo?'on':''}" onclick="togglePromo('${safeId(p.id)}')" title="Activo/Inactivo"></div>
+        <button class="btn small ghost" onclick="deletePromo('${safeId(p.id)}')">Eliminar</button>
       </div>
     </div>`;
   }).join('') : '<div class="empty">Sin contenido cargado.</div>';

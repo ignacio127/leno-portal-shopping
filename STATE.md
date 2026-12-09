@@ -1,6 +1,6 @@
 # STATE — leno-portal-shopping
 
-Última actualización: 29/10/2026 (ART)
+Última actualización: 09/12/2026 (ART)
 
 ## Qué es
 Pantalla de retiro de pedidos de LENO, con un carrusel de promos. La página está en este repo y los datos vienen de Supabase.
@@ -29,6 +29,7 @@ Las dos están activas y destacadas, y el carrusel rota entre ellas.
 ## Pendiente (requiere OK de Ramiro)
 - Paso 2: polling cada 20 s y upsert solo de los cambios.
 - Opcional: un log corto solo de errores.
+- Seguridad (aviso del 09/12): etapa 1 en PR fix/xss-promos. Faltan etapas 2 a 5. Hoy las tablas orders y promos aceptan escritura anónima: no asumir que la base está protegida.
 
 ## Reglas
 - No se toca producción, ni claves ni datos sin el OK de Ramiro.
