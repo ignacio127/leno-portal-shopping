@@ -555,7 +555,7 @@ function mapPromoFromDb(row){
 
 // Columnas explicitas (en vez de select('*')) -- reduce bytes transferidos en
 // cada lectura, limitandola a lo que mapOrderFromDb/mapPromoFromDb realmente
-// usan. Ver auditoria de Egress, 17/08/2026 (Ramiro).
+// usan. Ver auditoria de Egress, 17/08/2026.
 const ORDER_COLUMNS = 'id,turno,nombre,item,estado,created_at,ts_listo,ts_retirado,fudo_sale_id';
 const PROMO_COLUMNS = 'id,precio,nombre,tag,descripcion,icon,destacado,activo,image_url,full_image,created_at';
 
@@ -608,7 +608,7 @@ async function loadOrders(){
 // volvia a bajar tambien las promos -- que no habian cambiado. Con ~450
 // pedidos por dia y 3 cambios de estado cada uno, multiplicado por los
 // dispositivos conectados, eso eran ~9.000 lecturas diarias de 'promos' que no
-// aportaban nada. Ver Historial de cambios, 03/09/2026 (Ramiro).
+// aportaban nada. Ver Historial de cambios, 03/09/2026.
 async function loadPromos(){
   const { data: promoRows, error: promoErr } = await sb.from('promos').select(PROMO_COLUMNS).order('created_at', { ascending: true });
   if(promoErr){ console.error('Error cargando promos', promoErr); return; }
@@ -922,7 +922,7 @@ async function pollFudoOrders(){
   // Fudo directamente -- solo la vista de display gestiona la importacion de
   // pedidos nuevos. Antes esto corria igual en cualquier vista, duplicando
   // innecesariamente la carga cuando habia mas de un dispositivo conectado.
-  // Ver auditoria de Egress, 17/08/2026 (Ramiro).
+  // Ver auditoria de Egress, 17/08/2026.
   if(currentView !== 'display') return;
   try{
     const res = await fetch(FUDO_FUNCTION_URL);
@@ -951,7 +951,7 @@ async function pollFudoOrders(){
       // segundos, sin condicion). El resguardo para cambios hechos desde otros
       // dispositivos (ej. marcar listo desde el celular) ahora corre en un
       // intervalo propio, mucho mas espaciado -- ver setInterval de 60s en
-      // init(). Ver auditoria de Egress, 17/08/2026 (Ramiro).
+      // init(). Ver auditoria de Egress, 17/08/2026.
       // 03/09/2026: pasa a loadOrders() -- aca solo entraron pedidos, las
       // promos no cambiaron.
       await loadOrders(); renderCurrent();
@@ -1204,7 +1204,7 @@ document.addEventListener('visibilitychange', async () => {
   // aunque no haya pedidos nuevos de Fudo. Antes este refresco ocurria cada
   // 8s sin condicion, dentro de pollFudoOrders -- ahora corre cada 60s,
   // independiente de la vista activa (el panel de control tambien lo
-  // necesita). Ver auditoria de Egress, 17/08/2026 (Ramiro).
+  // necesita). Ver auditoria de Egress, 17/08/2026.
   setInterval(()=>{
     (async()=>{
       try{ await loadAll(); renderCurrent(); }
