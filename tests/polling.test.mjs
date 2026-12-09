@@ -1,4 +1,4 @@
-// Pruebas de la lectura de pedidos de Fudo en la pantalla (etapa 2, 09/12/2026).
+// Pruebas de la lectura de pedidos de Fudo en la pantalla.
 // Correr con:  node --test tests/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

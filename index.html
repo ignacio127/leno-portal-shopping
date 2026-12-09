@@ -130,7 +130,7 @@
   .gear-btn{position:fixed; bottom:1.2vw; left:1.2vw; width:2.6vw; height:2.6vw; border-radius:50%; background:var(--panel); border:1px solid var(--line); display:flex; align-items:center; justify-content:center; opacity:.5; transition:opacity .15s;}
   .gear-btn:hover{opacity:1;}
   .gear-btn svg{width:45%; height:45%;}
-  /* 09/12/2026 (seguridad, etapa 3): el panel pide usuario. La pantalla de
+  /* Seguridad: el panel pide usuario. La pantalla de
      retiro no. Sin sesion se ve solo el formulario de ingreso. */
   #ctrl-login{display:none; max-width:380px; margin:8vh auto; }
   #view-control.locked > :not(#ctrl-login){display:none !important;}
@@ -139,7 +139,7 @@
   #login-msg{min-height:1.2em; font-size:13px; color:#B02C24;}
   .ctrl-user{font-size:12px; opacity:.7; margin-top:6px;}
 
-  /* ---------- CAPA DE INICIO EN PANTALLA COMPLETA (22/08/2026) ----------
+  /* ---------- CAPA DE INICIO EN PANTALLA COMPLETA ----------
      El navegador solo permite entrar en pantalla completa dentro de un gesto
      real del usuario. Un setTimeout no sirve: requestFullscreen() se rechaza
      sin transient user activation. El boton que ya existia (.gear-btn con el
@@ -182,7 +182,7 @@
   .so-note b{color:var(--red); font-weight:700; font-variant-numeric:tabular-nums;}
   @media (prefers-reduced-motion:reduce){ .so-pulse::after{animation:none;} }
 
-  /* ---------- CHAPA DE PANTALLA COMPLETA (22/08/2026) ----------
+  /* ---------- CHAPA DE PANTALLA COMPLETA ----------
      Queda cuando la capa de inicio se descarta sola sin que nadie la toque:
      tipicamente un reinicio de madrugada por corte de luz, o el watchdog de
      3 min sin sincronizar. Sin esto, a la manana siguiente la pantalla se ve
@@ -252,7 +252,7 @@
     .cols2{grid-template-columns:1fr;}
   }
 
-  /* ---- Detalle de pedido destacado + Retirados recientes (Mejoras 1 y 2, 18/08/2026) ---- */
+  /* ---- Detalle de pedido destacado + Retirados recientes ---- */
   .row-detalle{background:var(--panel-2); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:8px;}
   .row-detalle .row-top{display:flex; align-items:center; justify-content:space-between; gap:10px;}
   .row-detalle .row-turno{font-size:14px; font-weight:800;}
@@ -266,7 +266,7 @@
   .badge-timer{font-size:10px; background:var(--amber); color:#fff; padding:2px 7px; border-radius:20px; font-weight:800; white-space:nowrap;}
   .list-title.with-badge{display:flex; align-items:center; justify-content:space-between; gap:8px;}
 
-  /* Panel de Control en telefono (Mejora 3, 18/08/2026): mas comodo para el
+  /* Panel de Control en telefono: mas comodo para el
      dedo, menos padding desperdiciado en una pantalla chica. No afecta la
      Pantalla de Retiro (usa #view-display, con sus propias unidades vw
      pensadas para TV, y esta regla solo se activa por debajo de 480px de
@@ -316,7 +316,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
              con display:none (quedaba invisible para siempre, sin uso real).
              Ahora va debajo del reloj, chico y discreto -- confirma de un
              vistazo si un dispositivo dejo de sincronizar, sin necesitar
-             entrar a la base. Ver Historial de cambios, 18/08/2026. -->
+             entrar a la base. -->
         <div class="sync-note" id="sync-note">sincronizado --:--:--</div>
       </div>
     </div>
@@ -444,8 +444,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 </div>
 
 <!-- Capa de inicio: aparece al cargar sobre todo lo demas. Un toque la cierra y
-     pide pantalla completa (unico momento en que el navegador lo permite).
-     Ver Historial de cambios, 22/08/2026. -->
+     pide pantalla completa (unico momento en que el navegador lo permite). -->
 <div id="startup-overlay" role="button" tabindex="0" aria-label="Tocar para iniciar en pantalla completa">
   <div class="so-strip top"></div>
   <div class="so-logo"><img id="so-logo-img" alt="LENO"></div>
@@ -455,6 +454,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   <div class="so-strip bot"></div>
 </div>
 
+<script src="config.js"></script>
 <script>
 function showOnScreenError(origen, err){
   console.error(origen, err);
@@ -479,9 +479,12 @@ window.addEventListener('unhandledrejection', function(e){
 let sb = null;
 try{
   const { createClient } = supabase;
-  const SUPABASE_URL = 'https://cvuzxwuwhinfcpltelmi.supabase.co';
-  const SUPABASE_KEY = 'sb_publishable_g2tVaZ6KlKxm2AJJUPnZ0w_r1SvFL9L';
-  sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+  // La configuración vive en config.js (ver README). La clave es la
+  // "publishable" de Supabase: es pública por diseño; la seguridad la dan
+  // las políticas de la base (supabase/schema.sql).
+  const CFG = window.PANTALLA_CONFIG || {};
+  if(!CFG.supabaseUrl || !CFG.supabaseKey) throw new Error('Falta config.js (supabaseUrl / supabaseKey)');
+  sb = createClient(CFG.supabaseUrl, CFG.supabaseKey);
 }catch(e){
   showOnScreenError('createClient', e);
 }
@@ -494,13 +497,13 @@ let promoIndex = 0;
 // Reloj de la ultima sincronizacion exitosa con la base (se actualiza en
 // cada loadAll() que termine bien, venga de Realtime, del latido de 60s o
 // del poll de Fudo). Sirve para el watchdog de abajo y para el indicador
-// visible "sincronizado hh:mm:ss". Ver Historial de cambios, 18/08/2026
+// visible "sincronizado hh:mm:ss".
 // (incidente de pedidos retirados que se veian "resucitados" en pantalla
 // por falla silenciosa de sincronizacion en un dispositivo puntual).
 let lastSyncTs = Date.now();
 let pendingImageDataUrl = null;
 
-// Seguridad (09/12/2026): escapa los 5 caracteres especiales de HTML. Antes no
+// Seguridad: escapa los 5 caracteres especiales de HTML. Antes no
 // escapaba comillas, y un texto o URL de promo con " podia inyectar codigo
 // dentro de un atributo (src, alt). Ver PR fix/xss-promos.
 function esc(s){
@@ -525,7 +528,6 @@ function safeImageUrl(u){
 function safeId(id){ return String(id ?? '').replace(/[^A-Za-z0-9_-]/g,''); }
 
 function defaultPromosSeed(){
-  // Actualizado 20/08/2026: Dos Treinta y Classic vencieron el 16/08 y se sacaron.
   // Leno Buckets queda como unica promo, precio y arte actualizados.
   return [
     {id:'p-bucket', precio:'$24.500', nombre:'Leno Buckets', tag:'Nuevo', descripcion:'Un Leno Bucket: 4 cheeseburgers + 4 papas, para uno, para muchos, para todos. Precio sin impuestos nacionales $20.247,93.', icon:'burger', destacado:true, activo:true, full_image:true, image_url:'./images/bucket-24500.jpg'}
@@ -547,7 +549,7 @@ function mapOrderFromDb(row){
 }
 
 // Ventana en minutos que un pedido "retirado" queda VISIBLE en pantalla (con
-// opcion de deshacer). Ver Historial de cambios, 18/08/2026. Esto NO borra
+// opcion de deshacer). Esto NO borra
 // nada de la base -- solo controla que se deja de mostrar. El borrado
 // automatico se saco por completo (ver comentario en loadAll()).
 const RETIRADO_VISIBLE_MIN = 10;
@@ -575,18 +577,18 @@ function mapPromoFromDb(row){
 
 // Columnas explicitas (en vez de select('*')) -- reduce bytes transferidos en
 // cada lectura, limitandola a lo que mapOrderFromDb/mapPromoFromDb realmente
-// usan. Ver auditoria de Egress, 17/08/2026.
+// usan.
 const ORDER_COLUMNS = 'id,turno,nombre,item,estado,created_at,ts_listo,ts_retirado,fudo_sale_id';
 // Sin sesion (la TV) se piden solo las columnas publicas: el detalle del
 // pedido lo ve solo el panel. Tiene que coincidir con el permiso de lectura
-// del rol anonimo en la base (etapa 4).
+// del rol anonimo en la base (supabase/schema.sql).
 const ORDER_COLUMNS_PUBLICAS = 'id,turno,nombre,estado,created_at,ts_listo,ts_retirado';
 const PROMO_COLUMNS = 'id,precio,nombre,tag,descripcion,icon,destacado,activo,image_url,full_image,created_at';
 
 async function loadOrders(){
   // OJO -- ya NO se borra automaticamente ningun pedido "retirado" desde
   // aca. Antes habia un DELETE oportunista corriendo en cada loadAll(), pero
-  // eso resulto ser la causa de un bug real en produccion (18/08/2026): en
+  // eso resulto ser la causa de un bug real en produccion: en
   // cuanto la fila se borraba, Fudo -- que reimporta sus ultimas 25 ventas
   // en cada consulta, sin saber que ya la habiamos procesado -- la traia de
   // nuevo como "nueva", resucitando pedidos ya entregados de vuelta en "En
@@ -602,8 +604,7 @@ async function loadOrders(){
   // muy por debajo del limite de 500MB del plan gratis de Supabase. Si en
   // el futuro hace falta liberar espacio (mucho mas volumen, mas
   // sucursales compartiendo esta base), hacerlo a mano con un DELETE
-  // puntual en el SQL Editor -- ver README, seccion "Mantenimiento manual".
-  // Ver Historial de cambios, 18/08/2026.
+  // puntual en el SQL Editor.
   const visibleCutoffIso = new Date(Date.now() - RETIRADO_VISIBLE_MIN*60000).toISOString();
 
   // Filtro en el servidor (no en JS): trae preparando/listo siempre, y
@@ -627,12 +628,12 @@ async function loadOrders(){
 
 }
 
-// Separada de loadOrders el 03/09/2026. Antes las dos consultas vivian juntas
+// Separada de loadOrders. Antes las dos consultas vivian juntas
 // dentro de loadAll(), asi que cualquier evento de Realtime sobre 'orders'
 // volvia a bajar tambien las promos -- que no habian cambiado. Con ~450
 // pedidos por dia y 3 cambios de estado cada uno, multiplicado por los
 // dispositivos conectados, eso eran ~9.000 lecturas diarias de 'promos' que no
-// aportaban nada. Ver Historial de cambios, 03/09/2026.
+// aportaban nada.
 async function loadPromos(){
   const { data: promoRows, error: promoErr } = await sb.from('promos').select(PROMO_COLUMNS).order('created_at', { ascending: true });
   if(promoErr){ console.error('Error cargando promos', promoErr); return; }
@@ -692,7 +693,6 @@ async function markRetirado(id){
   // Ahora pasa a un estado 'retirado' con su propio timestamp -- queda
   // visible en "Retirados recientes" durante RETIRADO_VISIBLE_MIN minutos,
   // con opcion de deshacer, y se limpia solo despues (ver loadAll()).
-  // Ver Historial de cambios, 18/08/2026.
   const { error } = await sb.from('orders').update({ estado: 'retirado', ts_retirado: new Date().toISOString() }).eq('id', id);
   if(error) console.error('Error marcando retirado', error);
   await loadAll(); renderCurrent();
@@ -830,7 +830,6 @@ function renderDisplay(){
   // el Panel de Control (staff). Antes esto caía a esc(o.item) cuando el
   // pedido no tenía nombre (típico de pedidos importados de Fudo), lo cual
   // exponía el contenido completo del pedido en la pantalla pública.
-  // Ver Historial de cambios, 18/08/2026.
   chips.innerHTML = prep.length ? prep.map(o=>`
     <div class="prep-chip">
       <div class="prep-turno">${esc(o.turno)}</div>
@@ -936,7 +935,7 @@ function renderCurrent(){
   if(currentView==='display') renderDisplay(); else renderControl();
 }
 
-// ---------- SESION DEL PANEL (09/12/2026, seguridad etapa 3) ----------
+// ---------- SESION DEL PANEL (seguridad) ----------
 // La TV no inicia sesion nunca. La PC de cocina ingresa una vez y la sesion
 // queda guardada en ese navegador (Supabase la renueva sola).
 let sesion = null;
@@ -1020,21 +1019,21 @@ function hayPedidosNuevos(data){
   return Number.isFinite(n) && n > 0;
 }
 
-const FUDO_FUNCTION_URL = 'https://cvuzxwuwhinfcpltelmi.supabase.co/functions/v1/fudo-pedidos';
+const FUDO_FUNCTION_URL = (window.PANTALLA_CONFIG || {}).fudoFunctionUrl || '';
 
 async function pollFudoOrders(){
   // El panel de control (celular, marcar listo/retirado) no necesita consultar
   // Fudo directamente -- solo la vista de display gestiona la importacion de
   // pedidos nuevos. Antes esto corria igual en cualquier vista, duplicando
   // innecesariamente la carga cuando habia mas de un dispositivo conectado.
-  // Ver auditoria de Egress, 17/08/2026.
   if(currentView !== 'display') return;
+  if(!FUDO_FUNCTION_URL) return; // sin config.js no hay importación de Fudo
   try{
     const res = await fetch(FUDO_FUNCTION_URL);
     if(!res.ok){ console.error('Error consultando la funcion de Fudo', res.status); return; }
     const data = await res.json();
 
-    // 09/12/2026 (seguridad, etapa 2): la funcion fudo-pedidos ya guarda los
+    // Seguridad: la funcion fudo-pedidos ya guarda los
     // pedidos en la base con su clave de servidor. La pantalla no escribe mas:
     // solo recarga cuando la funcion avisa que entraron pedidos nuevos.
     if(data.guardado === false){
@@ -1043,7 +1042,7 @@ async function pollFudoOrders(){
     }
     if(hayPedidosNuevos(data)){
       // Solo refrescamos cuando entraron pedidos nuevos: refrescar siempre fue
-      // la causa del exceso de Egress (auditoria del 17/08/2026). Los cambios
+      // la causa del exceso de consumo de datos (Egress). Los cambios
       // hechos desde otros dispositivos los toma el intervalo de 60 s de init().
       await loadOrders(); renderCurrent();
     }
@@ -1066,7 +1065,7 @@ function toggleFullscreen(){
   }catch(e){ showOnScreenError('Pantalla completa', e); }
 }
 
-/* ---------- CAPA DE INICIO EN PANTALLA COMPLETA (22/08/2026) ----------
+/* ---------- CAPA DE INICIO EN PANTALLA COMPLETA ----------
    Reutiliza el mismo pedido de fullscreen que ya usaba toggleFullscreen().
    La unica diferencia es de donde sale el gesto: antes de un boton de 2.6vw
    al 50% de opacidad en una esquina, ahora de una capa que ocupa la pantalla
@@ -1296,7 +1295,7 @@ document.addEventListener('visibilitychange', async () => {
   // aunque no haya pedidos nuevos de Fudo. Antes este refresco ocurria cada
   // 8s sin condicion, dentro de pollFudoOrders -- ahora corre cada 60s,
   // independiente de la vista activa (el panel de control tambien lo
-  // necesita). Ver auditoria de Egress, 17/08/2026.
+  // necesita).
   setInterval(()=>{
     (async()=>{
       try{ await loadAll(); renderCurrent(); }
@@ -1310,11 +1309,11 @@ document.addEventListener('visibilitychange', async () => {
   // puede cortarse en silencio sin avisar, o el navegador puede pausar los
   // timers en segundo plano. En vez de tratar de diagnosticar la causa exacta
   // a distancia, se recarga la pagina sola: es la misma solucion que ya usa
-  // el protocolo manual (Seccion 6 del README de uso operativo), automatizada
-  // para no depender de que alguien lo note. Detectado en vivo el 18/08/2026
+  // el protocolo manual, automatizada
+  // para no depender de que alguien lo note. Detectado en vivo
   // -- pedidos "retirado" que seguian viendose en preparacion porque ese
   // dispositivo habia dejado de sincronizar, aunque la base ya tenia el dato
-  // correcto. Ver Historial de cambios.
+  // correcto.
   setInterval(()=>{
     if(Date.now() - lastSyncTs > 3*60000){
       location.reload();

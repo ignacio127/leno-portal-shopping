@@ -1,4 +1,4 @@
-// Pruebas del login del panel (etapa 3, 09/12/2026).
+// Pruebas del login del panel.
 // Correr con:  node --test tests/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
