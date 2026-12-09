@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="images/logo-leno.png" alt="LENO" width="280">
+</p>
+
 # Pantalla de Retiro con Fudo + Supabase
 
 Pantalla de retiro de pedidos para locales gastronómicos que usan **Fudo**. Muestra en una TV qué turnos están en preparación y cuáles están listos para retirar, con un carrusel de promos. La cocina marca los pedidos desde un panel con usuario y contraseña.
