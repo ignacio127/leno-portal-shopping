@@ -130,6 +130,14 @@
   .gear-btn{position:fixed; bottom:1.2vw; left:1.2vw; width:2.6vw; height:2.6vw; border-radius:50%; background:var(--panel); border:1px solid var(--line); display:flex; align-items:center; justify-content:center; opacity:.5; transition:opacity .15s;}
   .gear-btn:hover{opacity:1;}
   .gear-btn svg{width:45%; height:45%;}
+  /* 09/12/2026 (seguridad, etapa 3): el panel pide usuario. La pantalla de
+     retiro no. Sin sesion se ve solo el formulario de ingreso. */
+  #ctrl-login{display:none; max-width:380px; margin:8vh auto; }
+  #view-control.locked > :not(#ctrl-login){display:none !important;}
+  #view-control.locked #ctrl-login{display:block;}
+  #ctrl-login form{display:flex; flex-direction:column; gap:10px;}
+  #login-msg{min-height:1.2em; font-size:13px; color:#B02C24;}
+  .ctrl-user{font-size:12px; opacity:.7; margin-top:6px;}
 
   /* ---------- CAPA DE INICIO EN PANTALLA COMPLETA (22/08/2026) ----------
      El navegador solo permite entrar en pantalla completa dentro de un gesto
@@ -348,16 +356,28 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 
 </div>
 
-<div id="view-control" class="view">
+<div id="view-control" class="view locked">
+  <div id="ctrl-login" class="panel">
+    <div class="ctrl-title" style="margin-bottom:12px;">Panel de control — Ingresar</div>
+    <form onsubmit="ingresar(event)">
+      <input id="login-email" type="email" autocomplete="username" placeholder="Usuario (mail)" required>
+      <input id="login-pass" type="password" autocomplete="current-password" placeholder="Contraseña" required>
+      <button class="btn primary" type="submit" id="login-btn">Ingresar</button>
+      <div id="login-msg" role="alert"></div>
+    </form>
+    <button class="btn small" onclick="showView('display')" style="margin-top:12px;">Volver a la pantalla de retiro</button>
+  </div>
   <div class="ctrl-hdr">
     <div>
       <div class="ctrl-title">Panel de control — LENO Portal Shopping</div>
       <button class="btn small" onclick="toggleFullscreen()" style="margin-top:6px;">Pantalla completa / salir</button>
+      <div class="ctrl-user" id="ctrl-user"></div>
       <div class="ctrl-sub">Sincronizado en tiempo real entre todos los dispositivos que abran esta pantalla. El botón "Marcar listo" sigue siendo manual — no existe una forma automática de detectar ese dato (confirmado).</div>
     </div>
     <div style="display:flex; gap:8px;">
       <button class="btn" onclick="seedDemo()">Reponer promo por defecto (Leno Buckets)</button>
       <button class="btn primary" onclick="showView('display')">Ver pantalla de retiro</button>
+      <button class="btn" onclick="salir()">Cerrar sesión</button>
     </div>
   </div>
 
@@ -557,6 +577,10 @@ function mapPromoFromDb(row){
 // cada lectura, limitandola a lo que mapOrderFromDb/mapPromoFromDb realmente
 // usan. Ver auditoria de Egress, 17/08/2026.
 const ORDER_COLUMNS = 'id,turno,nombre,item,estado,created_at,ts_listo,ts_retirado,fudo_sale_id';
+// Sin sesion (la TV) se piden solo las columnas publicas: el detalle del
+// pedido lo ve solo el panel. Tiene que coincidir con el permiso de lectura
+// del rol anonimo en la base (etapa 4).
+const ORDER_COLUMNS_PUBLICAS = 'id,turno,nombre,estado,created_at,ts_listo,ts_retirado';
 const PROMO_COLUMNS = 'id,precio,nombre,tag,descripcion,icon,destacado,activo,image_url,full_image,created_at';
 
 async function loadOrders(){
@@ -587,7 +611,7 @@ async function loadOrders(){
   // es solo para dejar de MOSTRAR la fila en pantalla -- la fila sigue
   // existiendo en la base (a proposito, ver comentario de arriba).
   const { data: orderRows, error: orderErr } = await sb.from('orders')
-    .select(ORDER_COLUMNS)
+    .select(sesion ? ORDER_COLUMNS : ORDER_COLUMNS_PUBLICAS)
     .or(`estado.eq.preparando,estado.eq.listo,and(estado.eq.retirado,ts_retirado.gte.${visibleCutoffIso})`)
     .order('created_at', { ascending: true });
   if(orderErr){ console.error('Error cargando pedidos', orderErr); orders = []; }
@@ -615,6 +639,9 @@ async function loadPromos(){
 
   if(promoRows && promoRows.length){
     promos = promoRows.map(mapPromoFromDb);
+  } else if(!sesion){
+    // Sin sesion no se escribe nada: la TV muestra "sin contenido" y listo.
+    promos = [];
   } else {
     const seeds = defaultPromosSeed();
     const { error: insertErr } = await sb.from('promos').insert(seeds);
@@ -641,6 +668,7 @@ function nextTurno(){
 }
 
 async function submitOrder(){
+  if(!requiereSesion()) return;
   const nombre = document.getElementById('in-nombre').value.trim();
   const item = document.getElementById('in-item').value.trim();
   if(!item){ document.getElementById('in-item').focus(); return; }
@@ -652,12 +680,14 @@ async function submitOrder(){
 }
 
 async function markListo(id){
+  if(!requiereSesion()) return;
   const { error } = await sb.from('orders').update({ estado: 'listo', ts_listo: new Date().toISOString() }).eq('id', id);
   if(error) console.error('Error marcando listo', error);
   await loadAll(); renderCurrent();
 }
 
 async function markRetirado(id){
+  if(!requiereSesion()) return;
   // Antes esto borraba la fila directamente (sin posibilidad de deshacer).
   // Ahora pasa a un estado 'retirado' con su propio timestamp -- queda
   // visible en "Retirados recientes" durante RETIRADO_VISIBLE_MIN minutos,
@@ -669,6 +699,7 @@ async function markRetirado(id){
 }
 
 async function deshacerRetiro(id){
+  if(!requiereSesion()) return;
   const { error } = await sb.from('orders').update({ estado: 'listo', ts_retirado: null }).eq('id', id);
   if(error) console.error('Error deshaciendo el retiro', error);
   await loadAll(); renderCurrent();
@@ -695,6 +726,7 @@ document.getElementById('in-img').addEventListener('change', function(e){
 });
 
 async function seedDemo(){
+  if(!requiereSesion()) return;
   await sb.from('promos').delete().neq('id', '__none__');
   const { error } = await sb.from('promos').insert(defaultPromosSeed());
   if(error) console.error('Error reiniciando promos', error);
@@ -702,6 +734,7 @@ async function seedDemo(){
 }
 
 async function submitPromo(){
+  if(!requiereSesion()) return;
   const precio = document.getElementById('in-precio').value.trim();
   const nombre = document.getElementById('in-pnombre').value.trim();
   const tag = document.getElementById('in-tag').value.trim();
@@ -729,6 +762,7 @@ async function submitPromo(){
 }
 
 async function togglePromo(id){
+  if(!requiereSesion()) return;
   const p = promos.find(x=>x.id===id);
   if(!p) return;
   const { error } = await sb.from('promos').update({ activo: !p.activo }).eq('id', id);
@@ -737,6 +771,7 @@ async function togglePromo(id){
 }
 
 async function deletePromo(id){
+  if(!requiereSesion()) return;
   const { error } = await sb.from('promos').delete().eq('id', id);
   if(error) console.error('Error borrando promo', error);
   await loadAll(); renderCurrent();
@@ -899,6 +934,70 @@ function renderControl(){
 
 function renderCurrent(){
   if(currentView==='display') renderDisplay(); else renderControl();
+}
+
+// ---------- SESION DEL PANEL (09/12/2026, seguridad etapa 3) ----------
+// La TV no inicia sesion nunca. La PC de cocina ingresa una vez y la sesion
+// queda guardada en ese navegador (Supabase la renueva sola).
+let sesion = null;
+
+function aplicarSesion(){
+  const vc = document.getElementById('view-control');
+  if(vc) vc.classList.toggle('locked', !sesion);
+  const u = document.getElementById('ctrl-user');
+  if(u) u.textContent = sesion ? ('Sesión: ' + ((sesion.user && sesion.user.email) || '')) : '';
+}
+
+function requiereSesion(){
+  if(sesion) return true;
+  showView('control');
+  const m = document.getElementById('login-msg');
+  if(m) m.textContent = 'Tenés que ingresar para hacer cambios.';
+  return false;
+}
+
+async function initAuth(){
+  const { data } = await sb.auth.getSession();
+  sesion = (data && data.session) || null;
+  aplicarSesion();
+  sb.auth.onAuthStateChange((evento, s)=>{
+    const habia = !!sesion;
+    sesion = s || null;
+    aplicarSesion();
+    if(habia && !sesion){
+      const m = document.getElementById('login-msg');
+      if(m) m.textContent = 'La sesión se cerró. Ingresá de nuevo.';
+    }
+  });
+}
+
+async function ingresar(ev){
+  if(ev) ev.preventDefault();
+  const email = document.getElementById('login-email').value.trim();
+  const passEl = document.getElementById('login-pass');
+  const msg = document.getElementById('login-msg');
+  const btn = document.getElementById('login-btn');
+  msg.textContent = '';
+  btn.disabled = true;
+  try{
+    const { data, error } = await sb.auth.signInWithPassword({ email, password: passEl.value });
+    if(error){ msg.textContent = 'No se pudo ingresar. Revisá el usuario y la contraseña.'; return; }
+    sesion = data.session;
+    passEl.value = '';
+    aplicarSesion();
+    await loadAll(); renderCurrent();
+  }catch(e){
+    msg.textContent = 'No se pudo ingresar (sin conexión). Probá de nuevo.';
+  }finally{
+    btn.disabled = false;
+  }
+}
+
+async function salir(){
+  try{ await sb.auth.signOut(); }catch(e){ showOnScreenError('Cerrar sesión', e); }
+  sesion = null;
+  aplicarSesion();
+  await loadAll(); renderCurrent();
 }
 
 function showView(v){
@@ -1183,6 +1282,7 @@ document.addEventListener('visibilitychange', async () => {
   // Primero de todo: la capa no puede depender de la red. Si loadAll() tarda
   // o se cuelga, la capa igual tiene que estar en pantalla desde el arranque.
   try{ mostrarCapaInicio(); }catch(e){ showOnScreenError('mostrarCapaInicio (init)', e); }
+  try{ await initAuth(); }catch(e){ showOnScreenError('initAuth', e); }
   try{ await loadAll(); }catch(e){ showOnScreenError('loadAll', e); }
   try{ updateClock(); }catch(e){ showOnScreenError('updateClock', e); }
   try{ renderCurrent(); }catch(e){ showOnScreenError('renderCurrent', e); }
