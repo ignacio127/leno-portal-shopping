@@ -280,17 +280,20 @@ Deno.test("sin env de URL usa los hosts reales de Fudo", () => {
   }
 });
 
-Deno.test("Fudo responde bien: 200 con pedidos y la query de v11", async () => {
+Deno.test("Fudo responde bien: 200 solo con nuevos y guardado, y la query de v11", async () => {
   preparar();
   const control = controlDe("ok");
   const fudo = await fudoFalso(control);
   Deno.env.set("FUDO_AUTH_URL", fudo.authUrl);
   Deno.env.set("FUDO_BASE_URL", fudo.baseUrl);
   try {
-    const preflight = await handleRequest(new Request("http://pantalla.local/", { method: "OPTIONS" }));
+    const preflight = await handleRequest(new Request("http://pantalla.local/", {
+      method: "OPTIONS",
+      headers: { Origin: "https://ignacio127.github.io" },
+    }));
     assertEquals(preflight.status, 200);
     assertEquals(await preflight.text(), "ok");
-    assertEquals(preflight.headers.get("access-control-allow-origin"), "*");
+    assertEquals(preflight.headers.get("access-control-allow-origin"), "https://ignacio127.github.io");
     assertEquals(
       preflight.headers.get("access-control-allow-headers"),
       "authorization, x-client-info, apikey, content-type",
@@ -298,28 +301,7 @@ Deno.test("Fudo responde bien: 200 con pedidos y la query de v11", async () => {
 
     const res = await leer(await pedir());
     assertEquals(res.status, 200);
-    assertEquals(res.json, {
-      pedidos: [
-        {
-          fudo_sale_id: "57",
-          estado_fudo: "PENDING",
-          cliente: "Ana",
-          total: 16800,
-          creado: "2026-11-21T15:00:00Z",
-          detalle: "2x LEN IT Burger",
-        },
-        {
-          fudo_sale_id: "58",
-          estado_fudo: "READY-TO-DELIVER",
-          cliente: null,
-          total: 0,
-          creado: "2026-11-21T15:05:00Z",
-          detalle: "Pedido de Mostrador",
-        },
-      ],
-      nuevos: 2,
-      guardado: true,
-    });
+    assertEquals(res.json, { nuevos: 2, guardado: true });
     assertEquals(control.ventasQuery, queryV11());
     assertEquals(control.loginConClave, true);
     assertEquals(control.ventasConBearer, 1);
@@ -615,7 +597,7 @@ Deno.test("los pedidos que ya están no cuentan como nuevos", async () => {
   }
 });
 
-Deno.test("si la base falla, la pantalla igual recibe 200 con los pedidos y guardado false", async () => {
+Deno.test("si la base falla, la pantalla recibe 200 con guardado false", async () => {
   preparar();
   const control = controlDe("guardado500");
   const fudo = await fudoFalso(control);
@@ -626,7 +608,7 @@ Deno.test("si la base falla, la pantalla igual recibe 200 con los pedidos y guar
     assertEquals(res.status, 200);
     assertEquals(res.json?.guardado, false);
     assertEquals(res.json?.nuevos, 0);
-    assertEquals((res.json?.pedidos as unknown[]).length, 2);
+    assertEquals(res.json, { nuevos: 0, guardado: false });
     assertEquals(logs.length, 1);
     const log = JSON.parse(logs[0]) as Record<string, unknown>;
     assertEquals(log.paso, "guardado");
@@ -709,4 +691,53 @@ Deno.test("filasParaOrders descarta ventas sin id y normaliza el nombre", () => 
   assertEquals(filas, [
     { turno: "#70", nombre: "", item: "Pedido de Mostrador", estado: "preparando", fudo_sale_id: "70" },
   ]);
+});
+
+// ---------- Etapa 2, paso 3: sin datos en la respuesta y CORS acotado ----------
+
+Deno.test("la respuesta no trae nombres, detalle ni montos", async () => {
+  preparar();
+  const control = controlDe("ok");
+  const fudo = await fudoFalso(control);
+  Deno.env.set("FUDO_AUTH_URL", fudo.authUrl);
+  Deno.env.set("FUDO_BASE_URL", fudo.baseUrl);
+  try {
+    const res = await leer(await pedir());
+    assertEquals(Object.keys(res.json ?? {}).sort(), ["guardado", "nuevos"]);
+    for (const dato of ["Ana", "LEN IT", "16800", "pedidos", "cliente", "total"]) {
+      assert(!res.texto.includes(dato), `la respuesta contiene ${dato}`);
+    }
+  } finally {
+    await fudo.cerrar();
+    revisarLogs();
+  }
+});
+
+Deno.test("CORS: solo la página de la pantalla recibe el permiso del navegador", async () => {
+  preparar();
+  const conOrigen = (o: string) =>
+    handleRequest(new Request("http://pantalla.local/", { method: "OPTIONS", headers: { Origin: o } }));
+  assertEquals((await conOrigen("https://ignacio127.github.io")).headers.get("access-control-allow-origin"),
+    "https://ignacio127.github.io");
+  assertEquals((await conOrigen("https://sitio-ajeno.com")).headers.get("access-control-allow-origin"), null);
+  const sinOrigen = await handleRequest(new Request("http://pantalla.local/", { method: "OPTIONS" }));
+  assertEquals(sinOrigen.headers.get("access-control-allow-origin"), null);
+  assertEquals(sinOrigen.headers.get("vary"), "Origin");
+});
+
+Deno.test("CORS_ORIGINS reemplaza la lista por defecto", async () => {
+  preparar();
+  Deno.env.set("CORS_ORIGINS", "https://a.example, https://b.example");
+  try {
+    const r = await handleRequest(new Request("http://pantalla.local/", {
+      method: "OPTIONS", headers: { Origin: "https://b.example" },
+    }));
+    assertEquals(r.headers.get("access-control-allow-origin"), "https://b.example");
+    const r2 = await handleRequest(new Request("http://pantalla.local/", {
+      method: "OPTIONS", headers: { Origin: "https://ignacio127.github.io" },
+    }));
+    assertEquals(r2.headers.get("access-control-allow-origin"), null);
+  } finally {
+    Deno.env.delete("CORS_ORIGINS");
+  }
 });
