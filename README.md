@@ -27,6 +27,18 @@ Fudo ──(API)──> Función fudo-pedidos (Supabase) ──guarda──> tab
 | El usuario del local | Ver todo, marcar pedidos, crear y editar promos. |
 | La función | Traer pedidos de Fudo y guardarlos (usa la clave de servidor; nunca sale de Supabase). |
 
+## Estructura del repo
+
+| Archivo | Qué es |
+|---|---|
+| `index.html` | La pantalla (TV) y el panel de control, en un solo archivo |
+| `config.js` | Los tres datos de tu proyecto (lo único que cambiás para usarlo) |
+| `supabase/schema.sql` | Tablas, trigger y políticas de seguridad de la base |
+| `supabase/functions/fudo-pedidos/` | Función que trae los pedidos de Fudo y los guarda |
+| `images/` | Imágenes de las promos e ícono |
+| `manifest.json` | Para instalar la pantalla como app |
+| `tests/` | Pruebas automáticas |
+
 ## Qué necesitás
 
 - Cuenta de **Fudo** con acceso a la API (API key y API secret).
@@ -87,10 +99,17 @@ En tu repo de GitHub: **Settings → Pages → Deploy from a branch → `main` /
 - **Colores:** variables CSS al principio de `index.html`.
 - **Promos iniciales:** función `defaultPromosSeed()` en `index.html` e imágenes en `images/`. Después se manejan desde el panel.
 - **Ícono de la app:** `images/icon-512.png` y `manifest.json`.
+- **Tipografías (opcional):** la pantalla busca Morganite y Argentum Sans en una carpeta `fonts/` (no incluida, son fuentes con licencia propia). Si no están, usa Anton y Montserrat de Google Fonts sin romper nada.
 
 ## Uso diario
 - **TV:** abrir el link y tocar la pantalla una vez para que pase a pantalla completa. No necesita login.
-- **Cocina:** abrir el mismo link → ruedita ⚙ abajo a la izquierda → ingresar con el usuario del local (una sola vez; la sesión queda guardada). Desde ahí se marca "listo" y "retirado", y se cargan promos.
+- **Cocina:** abrir el mismo link → ruedita ⚙ abajo a la izquierda → ingresar con el usuario del local (una sola vez; la sesión queda guardada). Desde ahí se marca "listo" y "retirado", se pueden cargar pedidos a mano y se manejan las promos.
+- Los pedidos retirados se ocultan de la pantalla a los 10 minutos (con opción de deshacer mientras tanto). Quedan guardados en la base.
+- Si la conexión en vivo se corta, la pantalla igual se refresca sola cada 60 segundos y avisa en pantalla si algo falla.
+
+## Mantenimiento
+- Los pedidos no se borran solos: la tabla crece poco (del orden de decenas de MB por año para un local con cientos de pedidos por día), muy por debajo del límite del plan gratis. Si alguna vez hace falta, se puede borrar historial viejo a mano desde el SQL Editor.
+- Revisá de vez en cuando Supabase → Usage y los logs de la función (Edge Functions → fudo-pedidos → Logs).
 
 ## Pruebas
 ```bash
@@ -101,7 +120,9 @@ deno test --allow-env --allow-net supabase/functions/fudo-pedidos/index_test.ts 
 ## Seguridad
 - `config.js` solo lleva la clave **publishable**, que es pública por diseño. La protección la dan las políticas de `supabase/schema.sql`.
 - La clave de servidor y las credenciales de Fudo van **solo** como secretos de Supabase (`supabase secrets set`), nunca en el repo.
+- **Nombres de clientes:** si en Fudo cargan el nombre del cliente, se muestra en la TV y queda visible sin login durante 12 horas. Si no querés mostrarlo, no lo cargues en Fudo o ajustá la pantalla.
 - Activá la verificación en dos pasos en Supabase y GitHub.
+- En tu repo, protegé la rama `main` (Settings → Rules → Rulesets: exigir PR y bloquear force push).
 - Revisá de vez en cuando el consumo en Supabase → Usage.
 - Si encontrás una falla de seguridad en este repo, avisá en privado al dueño del repo; por favor no la publiques en un issue.
 
