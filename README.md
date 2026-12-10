@@ -130,5 +130,9 @@ deno test --allow-env --allow-net supabase/functions/fudo-pedidos/index_test.ts 
 - Revisá de vez en cuando el consumo en Supabase → Usage.
 - Si encontrás una falla de seguridad en este repo, avisá en privado al dueño del repo; por favor no la publiques en un issue.
 
+## Agradecimientos
+
+- **Cristian Albarez**: por detectar y reportar de forma responsable un problema de seguridad, que permitió reforzar el proyecto.
+
 ## Licencia
 [MIT](LICENSE). Podés usarlo, modificarlo y compartirlo libremente, manteniendo el aviso de autoría.
